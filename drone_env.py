@@ -25,7 +25,7 @@ class DroneEnv(gym.Env):
 
     metadata = {'render_modes': ['human']}
 
-    def __init__(self, board_size=20, max_steps=200):
+    def __init__(self, board_size=5, max_steps=200):
         super().__init__()
 
         self.board_size = board_size

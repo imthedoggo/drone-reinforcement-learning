@@ -1,6 +1,7 @@
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
+import pygame
 
 
 class DroneEnv(gym.Env):
@@ -23,13 +24,19 @@ class DroneEnv(gym.Env):
         - Sparse reward: +1 for fetching target, +10 for returning to base with target
     """
 
-    metadata = {'render_modes': ['human']}
+    metadata = {'render_modes': ['human', 'rgb_array'], 'render_fps': 4}
 
-    def __init__(self, board_size=5, max_steps=200):
+    def __init__(self, board_size=5, max_steps=200, render_mode=None):
         super().__init__()
 
         self.board_size = board_size
         self.max_steps = max_steps
+        self.render_mode = render_mode
+
+        # Pygame rendering variables
+        self.window = None
+        self.clock = None
+        self.cell_size = 100
 
         # Action space: 0=stay, 1=up, 2=down, 3=left, 4=right
         self.action_space = spaces.Discrete(5)
@@ -128,6 +135,14 @@ class DroneEnv(gym.Env):
         }
 
     def render(self):
+        if self.render_mode == 'human':
+            return self._render_gui()
+        elif self.render_mode == 'rgb_array':
+            return self._render_rgb_array()
+        else:
+            return self._render_text()
+
+    def _render_text(self):
         if self.drone_pos is None:
             return
 
@@ -152,18 +167,131 @@ class DroneEnv(gym.Env):
             print(' '.join(row))
         print()
 
+    def _render_gui(self):
+        if self.window is None:
+            pygame.init()
+            pygame.display.init()
+            window_size = self.board_size * self.cell_size
+            self.window = pygame.display.set_mode((window_size, window_size))
+            pygame.display.set_caption("Drone Environment")
+
+        if self.clock is None:
+            self.clock = pygame.time.Clock()
+
+        canvas = pygame.Surface((self.board_size * self.cell_size, self.board_size * self.cell_size))
+        canvas.fill((255, 255, 255))  # White background
+
+        # Draw grid
+        for x in range(self.board_size + 1):
+            pygame.draw.line(
+                canvas,
+                (200, 200, 200),
+                (x * self.cell_size, 0),
+                (x * self.cell_size, self.board_size * self.cell_size),
+                1
+            )
+        for y in range(self.board_size + 1):
+            pygame.draw.line(
+                canvas,
+                (200, 200, 200),
+                (0, y * self.cell_size),
+                (self.board_size * self.cell_size, y * self.cell_size),
+                1
+            )
+
+        # Draw base (green square)
+        base_rect = pygame.Rect(
+            self.base_pos[0] * self.cell_size,
+            (self.board_size - 1 - self.base_pos[1]) * self.cell_size,
+            self.cell_size,
+            self.cell_size
+        )
+        pygame.draw.rect(canvas, (0, 200, 0), base_rect)
+
+        # Draw "B" for base
+        font = pygame.font.Font(None, 50)
+        text = font.render('B', True, (255, 255, 255))
+        text_rect = text.get_rect(center=base_rect.center)
+        canvas.blit(text, text_rect)
+
+        # Draw target (red circle) if not fetched
+        if not self.has_target:
+            target_center = (
+                int(self.target_pos[0] * self.cell_size + self.cell_size / 2),
+                int((self.board_size - 1 - self.target_pos[1]) * self.cell_size + self.cell_size / 2)
+            )
+            pygame.draw.circle(canvas, (200, 0, 0), target_center, int(self.cell_size / 3))
+
+            # Draw "T" for target
+            text = font.render('T', True, (255, 255, 255))
+            text_rect = text.get_rect(center=target_center)
+            canvas.blit(text, text_rect)
+
+        # Draw drone (blue circle, yellow if carrying target)
+        drone_center = (
+            int(self.drone_pos[0] * self.cell_size + self.cell_size / 2),
+            int((self.board_size - 1 - self.drone_pos[1]) * self.cell_size + self.cell_size / 2)
+        )
+        drone_color = (255, 200, 0) if self.has_target else (0, 0, 200)
+        pygame.draw.circle(canvas, drone_color, drone_center, int(self.cell_size / 3))
+
+        # Draw "D" for drone
+        text = font.render('D', True, (255, 255, 255))
+        text_rect = text.get_rect(center=drone_center)
+        canvas.blit(text, text_rect)
+
+        # Draw info text
+        info_font = pygame.font.Font(None, 30)
+        info_text = info_font.render(
+            f'Step: {self.steps}/{self.max_steps}  Has Target: {self.has_target}',
+            True,
+            (0, 0, 0)
+        )
+        # Draw on a white background bar at the bottom
+        info_bg = pygame.Surface((self.board_size * self.cell_size, 40))
+        info_bg.fill((255, 255, 255))
+
+        # Copy canvas to window
+        self.window.blit(canvas, (0, 0))
+
+        # Add info bar at the top
+        self.window.blit(info_bg, (0, 0))
+        self.window.blit(info_text, (10, 10))
+
+        pygame.event.pump()
+        pygame.display.update()
+        self.clock.tick(self.metadata["render_fps"])
+
+    def _render_rgb_array(self):
+        if self.window is None:
+            pygame.init()
+            window_size = self.board_size * self.cell_size
+            self.window = pygame.display.set_mode((window_size, window_size))
+
+        self._render_gui()
+        return np.transpose(
+            np.array(pygame.surfarray.pixels3d(self.window)), axes=(1, 0, 2)
+        )
+
+    def close(self):
+        if self.window is not None:
+            pygame.display.quit()
+            pygame.quit()
+            self.window = None
+            self.clock = None
+
 
 if __name__ == "__main__":
-    # Test the environment
-    env = DroneEnv()
+    # Test the environment with Pygame rendering
+    env = DroneEnv(render_mode='human')
 
     observation, info = env.reset()
     print("Initial observation:", observation)
     print("Initial info:", info)
     env.render()
 
-    # Run a few random steps
-    for _ in range(10):
+    # Run random steps with rendering
+    for _ in range(100):
         action = env.action_space.sample()
         observation, reward, terminated, truncated, info = env.step(action)
 
@@ -172,4 +300,7 @@ if __name__ == "__main__":
 
         if terminated or truncated:
             print("Episode finished!")
-            break
+            observation, info = env.reset()
+            env.render()
+
+    env.close()
